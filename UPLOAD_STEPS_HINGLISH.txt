@@ -1,0 +1,17 @@
+====================================================================
+  CHOICE WATCH & ELECTRONIC — READY TO UPLOAD (GITHUB PAGES)
+====================================================================
+
+Aapka Firebase config (auto-print-4c5fd) already add kar diya gaya hai!
+
+1. GitHub par naya Public repository banayein (jaise: choice-watch-print).
+2. "Add file" -> "Upload files" me ye 3 files drag & drop karke Commit karein:
+   - index.html
+   - shop.html
+   - firebase-config.js
+3. Repository me Settings -> Pages -> Branch: "main" -> Save karein.
+4. 1 minute me aapke 2 permanent links live ho jayenge:
+   - Customer QR Link: https://<AapkaUsername>.github.io/choice-watch-print/
+   - Shop PC Queue   : https://<AapkaUsername>.github.io/choice-watch-print/shop.html
+     (Default PIN: 1234 — firebase-config.js me kabhi bhi badal sakte hain)
+5. Shop PC me shop.html kholein aur "Print Permanent QR" dabakar counter par laga dein!
