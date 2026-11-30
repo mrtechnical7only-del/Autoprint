@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Choice Watch &amp; Electronic — Counter PC Print Queue</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
+  <script src="firebase-config.js"></script>
+  <style>
+    #printSheet { display: none; }
+    @media print {
+      @page { size: A4; margin: 5mm; }
+      html, body { background: #ffffff !important; margin: 0 !important; padding: 0 !important; }
+      #pinScreen, #appWrap, #previewModal, #toastBox { display: none !important; }
+      #printSheet { display: block !important; width: 100%; background: #ffffff; }
+      .print-page {
+        width: 100%;
+        height: 280mm;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        page-break-inside: avoid;
+        break-inside: avoid;
+      }
+      .print-page + .print-page {
+        page-break-before: always;
+        break-before: page;
+      }
+      .print-page img {
+        max-width: 100%;
+        max-height: 276mm;
+        object-fit: contain;
+        display: block;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-100 min-h-screen text-slate-900">
+
+  <!-- Toast -->
+  <div id="toastBox" class="fixed bottom-4 right-4 z-50 space-y-2 pointer-events-none"></div>
+
+  <!-- PIN Lock Screen -->
+  <div id="pinScreen" class="fixed inset-0 z-50 bg-slate-950 flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-3xl p-6 max-w-sm w-full text-center text-white space-y-4 shadow-2xl">
+      <div class="w-12 h-12 rounded-2xl bg-orange-500 flex items-center justify-center font-black text-lg mx-auto">CW</div>
+      <div>
+        <h1 id="pinShopName" class="text-lg font-extrabold">Choice Watch &amp; Electronic</h1>
+        <p class="text-xs text-slate-400 mt-0.5">Counter Dashboard Lock — PIN enter karein</p>
+      </div>
+      <input id="pinInput" type="password" inputmode="numeric" placeholder="Enter Shop PIN (default: 1234)" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-4 py-3 text-center text-lg tracking-widest text-white focus:outline-none focus:border-orange-500" />
+      <div id="pinErr" class="hidden text-xs text-rose-400 font-bold">Galat PIN! Dobara try karein.</div>
+      <button id="btnUnlock" type="button" class="w-full py-3 rounded-xl bg-orange-500 hover:bg-orange-600 font-extrabold text-sm">Unlock Counter Dashboard</button>
+    </div>
+  </div>
+
+  <!-- Main Dashboard -->
+  <div id="appWrap" class="hidden">
+    <header class="bg-slate-900 text-white px-4 sm:px-6 py-4 flex flex-wrap justify-between items-center gap-3 shadow">
+      <div>
+        <div id="hdrShopName" class="text-lg font-extrabold">Choice Watch &amp; Electronic — Live Print Queue</div>
+        <div class="text-xs text-emerald-300">Cash Only • Real-Time Cloud Sync • 100% Privacy Auto-Delete</div>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btnBellToggle" type="button" class="px-3 py-2 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-bold">🔔 Bell: ON</button>
+        <button id="btnPrintQr" type="button" class="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-extrabold">🖨️ Print Permanent QR</button>
+      </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5">
+      <div class="lg:col-span-8 space-y-4">
+        <div class="grid grid-cols-3 gap-3">
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div class="text-xs text-slate-500 font-semibold">Pending Queue</div>
+            <div id="kpiPending" class="text-2xl font-black mt-1">0</div>
+          </div>
+          <div class="bg-emerald-50 p-4 rounded-2xl border border-emerald-200 shadow-sm">
+            <div class="text-xs text-emerald-700 font-semibold">Today's Cash</div>
+            <div id="kpiCash" class="text-2xl font-black text-emerald-700 mt-1">₹0</div>
+          </div>
+          <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div class="text-xs text-slate-500 font-semibold">Completed &amp; Wiped</div>
+            <div id="kpiDone" class="text-2xl font-black text-teal-700 mt-1">0</div>
+          </div>
+        </div>
+
+        <div id="queueList" class="space-y-3">
+          <div class="bg-white p-8 rounded-2xl border border-dashed border-slate-300 text-center text-slate-400 text-sm">
+            Waiting for customer print orders...
+          </div>
+        </div>
+      </div>
+
+      <div class="lg:col-span-4 space-y-4">
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm text-center space-y-3">
+          <div class="font-extrabold text-sm">Permanent Counter QR Code</div>
+          <div id="qrBox" class="inline-block p-3 border-2 border-slate-200 rounded-2xl"></div>
+          <div id="qrUrlLabel" class="text-[11px] font-mono text-slate-500 break-all"></div>
+        </div>
+
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+          <div class="font-extrabold text-sm">Update Live Print Rates</div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="text-[11px] font-bold text-slate-500">B&amp;W (₹/pg)</label>
+              <input id="inBw" type="number" min="1" class="w-full border rounded-xl px-3 py-2 text-sm font-bold" />
+            </div>
+            <div>
+              <label class="text-[11px] font-bold text-slate-500">Color (₹/pg)</label>
+              <input id="inCol" type="number" min="1" class="w-full border rounded-xl px-3 py-2 text-sm font-bold" />
+            </div>
+          </div>
+          <button id="btnSaveRates" type="button" class="w-full py-2 rounded-xl bg-slate-900 text-white text-xs font-bold">Save Live Rates</button>
+        </div>
+
+        <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+          <div class="font-extrabold text-sm mb-2">Recent Cash Register (Auto-Deleted)</div>
+          <div id="ledgerList" class="text-xs text-slate-500 space-y-1.5">No completed orders yet.</div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Preview Modal -->
+  <div id="previewModal" class="hidden fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="px-4 py-3 border-b flex items-center justify-between">
+        <div id="modalTitle" class="font-extrabold text-sm">Document Preview</div>
+        <button id="btnCloseModal" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 font-bold text-xs">✕ Close</button>
+      </div>
+      <div id="modalBody" class="p-4 overflow-y-auto flex-1 bg-slate-50 space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- Print Area -->
+  <div id="printSheet"></div>
+
+  <script>
+    const cfg = window.SHOP_CONFIG || {};
+    const shopName = cfg.shopName || "Choice Watch & Electronic";
+    const expectedPin = String(cfg.shopPin || "1234");
+    let db = null;
+    let bellOn = true;
+    let knownOrderIds = new Set();
+    let initialized = false;
+
+    document.getElementById('pinShopName').textContent = shopName;
+    document.getElementById('hdrShopName').textContent = shopName + " — Live Print Queue";
+    document.getElementById('inBw').value = cfg.defaultBwRate || 2;
+    document.getElementById('inCol').value = cfg.defaultColorRate || 10;
+
+    function toast(msg) {
+      const box = document.getElementById('toastBox');
+      const el = document.createElement('div');
+      el.className = 'bg-slate-900 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg';
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => el.remove(), 3000);
+    }
+
+    function playBell() {
+      if (!bellOn) return;
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        [880, 1318.5].forEach((f, i) => {
+          const osc = ctx.createOscillator(), g = ctx.createGain();
+          osc.frequency.value = f;
+          g.gain.setValueAtTime(0.001, ctx.currentTime + i*0.14);
+          g.gain.exponentialRampToValueAtTime(0.28, ctx.currentTime + i*0.14 + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i*0.14 + 0.5);
+          osc.connect(g); g.connect(ctx.destination);
+          osc.start(ctx.currentTime + i*0.14); osc.stop(ctx.currentTime + i*0.14 + 0.55);
+        });
+      } catch(e) {}
+    }
+
+    function unlockDashboard() {
+      if (document.getElementById('pinInput').value.trim() !== expectedPin) {
+        document.getElementById('pinErr').classList.remove('hidden');
+        return;
+      }
+      document.getElementById('pinScreen').classList.add('hidden');
+      document.getElementById('appWrap').classList.remove('hidden');
+      startShopSync();
+    }
+
+    document.getElementById('btnUnlock').onclick = unlockDashboard;
+    document.getElementById('pinInput').addEventListener('keydown', e => { if (e.key === 'Enter') unlockDashboard(); });
+    document.getElementById('btnCloseModal').onclick = () => document.getElementById('previewModal').classList.add('hidden');
+
+    function startShopSync() {
+      const customerUrl = window.location.href.replace(/shop\.html.*$/i, '');
+      document.getElementById('qrUrlLabel').textContent = customerUrl;
+      document.getElementById('qrBox').innerHTML = '';
+      new QRCode(document.getElementById('qrBox'), { text: customerUrl, width: 175, height: 175 });
+
+      if (!firebase.apps.length) firebase.initializeApp(cfg.firebase);
+      db = firebase.firestore();
+
+      db.collection('print_orders').orderBy('createdAt', 'desc').limit(40).onSnapshot(snap => {
+        const active = [], done = [];
+        snap.forEach(doc => {
+          const o = { id: doc.id, ...doc.data() };
+          if (o.status === 'completed') done.push(o);
+          else active.push(o);
+        });
+
+        active.forEach(o => {
+          if (initialized && !knownOrderIds.has(o.id)) playBell();
+          knownOrderIds.add(o.id);
+        });
+        initialized = true;
+
+        document.getElementById('kpiPending').textContent = active.length;
+        document.getElementById('kpiDone').textContent = done.length;
+        document.getElementById('kpiCash').textContent = '₹' + done.reduce((s, x) => s + (x.amount || 0), 0);
+
+        const qEl = document.getElementById('queueList');
+        if (!active.length) {
+          qEl.innerHTML = '<div class="bg-white p-8 rounded-2xl border border-dashed border-slate-300 text-center text-slate-400 text-sm">Abhi queue khali hai — naye customer order ka intezar hai...</div>';
+        } else {
+          qEl.innerHTML = active.map(o => `
+            <div class="bg-white p-4 rounded-2xl border-2 ${o.status==='printed'?'border-indigo-300':'border-orange-300'} shadow-sm flex flex-wrap justify-between items-center gap-3">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="px-2.5 py-0.5 rounded-lg bg-slate-900 text-white text-xs font-black">${o.token}</span>
+                  <span class="font-extrabold text-sm">${o.customerName}</span>
+                  <span class="text-xs text-slate-400">${o.createdTimeText || ''}</span>
+                </div>
+                <div class="text-xs text-slate-600 mt-1.5">
+                  <strong>${o.pages}</strong> Page(s) • <strong>${o.copies}</strong> Copy • <strong class="uppercase">${o.colorMode}</strong> •
+                  <strong class="text-emerald-700">💵 Collect ₹${o.amount} Cash</strong>
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button onclick="previewOrder('${o.id}','${o.token}')" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold">👁️ Preview</button>
+                <button onclick="openInApp('${o.id}','${o.token}','${o.colorMode}')" class="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-extrabold shadow">📤 Open in Print App</button>
+                <button onclick="printOrder('${o.id}','${o.colorMode}')" class="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">🖨️ Direct Print</button>
+                <button onclick="completeAndDelete('${o.id}')" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold">✓ Cash Paid &amp; Auto-Delete</button>
+              </div>
+            </div>
+          `).join('');
+        }
+
+        const lEl = document.getElementById('ledgerList');
+        lEl.innerHTML = done.length
+          ? done.slice(0, 15).map(c => `<div class="py-1.5 border-b border-slate-100 flex justify-between"><span><strong>${c.token}</strong> ${c.customerName}</span><strong class="text-emerald-700">+₹${c.amount} 🔒</strong></div>`).join('')
+          : 'No completed orders yet.';
+      });
+    }
+
+    // Helper: Apply grayscale if B&W order and return JPEG dataUrl + dimensions
+    function prepareImageForPdf(src, isBw) {
+      return new Promise(resolve => {
+        const img = new Image();
+        img.onload = () => {
+          const c = document.createElement('canvas');
+          c.width = img.width;
+          c.height = img.height;
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, c.width, c.height);
+          if (isBw) ctx.filter = 'grayscale(100%)';
+          ctx.drawImage(img, 0, 0);
+          resolve({ url: c.toDataURL('image/jpeg', 0.9), w: c.width, h: c.height });
+        };
+        img.src = src;
+      });
+    }
+
+    // Build crisp A4 PDF and trigger Android/iOS "Open with / Share to App" chooser!
+    window.openInApp = async (orderId, token, colorMode) => {
+      toast('📄 Print PDF taiyar ho raha hai...');
+      try {
+        const pagesSnap = await db.collection('print_orders').doc(orderId).collection('pages').orderBy('index').get();
+        const pages = [];
+        pagesSnap.forEach(p => pages.push(p.data()));
+        if (!pages.length) { toast('Koi page nahi mila!'); return; }
+
+        await db.collection('print_orders').doc(orderId).update({ status: 'printed' });
+
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+        const pageW = 210, pageH = 297, margin = 6;
+        const maxW = pageW - margin * 2, maxH = pageH - margin * 2;
+
+        for (let i = 0; i < pages.length; i++) {
+          if (i > 0) pdf.addPage();
+          const imgData = await prepareImageForPdf(pages[i].dataUrl, colorMode === 'bw');
+          const ratio = Math.min(maxW / imgData.w, maxH / imgData.h);
+          const drawW = imgData.w * ratio;
+          const drawH = imgData.h * ratio;
+          const x = (pageW - drawW) / 2;
+          const y = (pageH - drawH) / 2;
+          pdf.addImage(imgData.url, 'JPEG', x, y, drawW, drawH);
+        }
+
+        const safeName = `ChoiceWatch_${token.replace(/[^a-zA-Z0-9-]/g, '')}.pdf`;
+        const pdfBlob = pdf.output('blob');
+        const pdfFile = new File([pdfBlob], safeName, { type: 'application/pdf' });
+
+        // Opens native Android "Open with / Share to" app chooser (HP Smart, Epson, Canon, NokoPrint, etc.)
+        if (navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
+          await navigator.share({
+            files: [pdfFile],
+            title: `${shopName} Print ${token}`
+          });
+        } else {
+          // Fallback on Windows PC: download PDF directly
+          const link = document.createElement('a');
+          link.href = URL.createObjectURL(pdfBlob);
+          link.download = safeName;
+          link.click();
+          toast('PDF download ho gaya — apne printer app me open karein.');
+        }
+      } catch (err) {
+        if (err && err.name !== 'AbortError') {
+          toast('App chooser open karne me error: ' + (err.message || err));
+        }
+      }
+    };
+
+    window.previewOrder = async (orderId, token) => {
+      document.getElementById('modalTitle').textContent = `Preview — ${token}`;
+      const body = document.getElementById('modalBody');
+      body.innerHTML = '<div class="text-center text-xs text-slate-400 py-6">Loading pages...</div>';
+      document.getElementById('previewModal').classList.remove('hidden');
+
+      const pagesSnap = await db.collection('print_orders').doc(orderId).collection('pages').orderBy('index').get();
+      const pages = [];
+      pagesSnap.forEach(p => pages.push(p.data()));
+      body.innerHTML = pages.map((p, i) => `
+        <div class="bg-white p-3 rounded-xl border text-center">
+          <div class="text-xs font-bold text-slate-500 mb-2">Page ${i+1}: ${p.name}</div>
+          <img src="${p.dataUrl}" alt="" class="max-w-full mx-auto rounded shadow-sm" />
+        </div>
+      `).join('');
+    };
+
+    window.printOrder = async (orderId, colorMode) => {
+      const pagesSnap = await db.collection('print_orders').doc(orderId).collection('pages').orderBy('index').get();
+      const pages = [];
+      pagesSnap.forEach(p => pages.push(p.data()));
+      await db.collection('print_orders').doc(orderId).update({ status: 'printed' });
+
+      const sheet = document.getElementById('printSheet');
+      sheet.innerHTML = '';
+
+      const imgPromises = pages.map(p => new Promise(resolve => {
+        const div = document.createElement('div');
+        div.className = 'print-page';
+        const img = document.createElement('img');
+        if (colorMode === 'bw') img.style.filter = 'grayscale(100%)';
+        img.onload = resolve;
+        img.onerror = resolve;
+        img.src = p.dataUrl;
+        div.appendChild(img);
+        sheet.appendChild(div);
+      }));
+
+      await Promise.all(imgPromises);
+      setTimeout(() => window.print(), 150);
+    };
+
+    window.completeAndDelete = async (orderId) => {
+      const pagesSnap = await db.collection('print_orders').doc(orderId).collection('pages').get();
+      const batch = db.batch();
+      pagesSnap.forEach(doc => batch.delete(doc.ref));
+      batch.update(db.collection('print_orders').doc(orderId), { status: 'completed' });
+      await batch.commit();
+      toast('✅ Cash received & customer files auto-deleted!');
+    };
+
+    document.getElementById('btnBellToggle').onclick = () => {
+      bellOn = !bellOn;
+      document.getElementById('btnBellToggle').textContent = bellOn ? '🔔 Bell: ON' : '🔕 Bell: OFF';
+    };
+
+    document.getElementById('btnSaveRates').onclick = async () => {
+      if (!db) return;
+      const bwRate = Math.max(1, Number(document.getElementById('inBw').value) || 2);
+      const colorRate = Math.max(1, Number(document.getElementById('inCol').value) || 10);
+      await db.collection('shop_meta').doc('settings').set({ shopName, bwRate, colorRate }, { merge: true });
+      toast('Live print rates updated!');
+    };
+
+    document.getElementById('btnPrintQr').onclick = () => {
+      const bw = document.getElementById('inBw').value || 2;
+      const col = document.getElementById('inCol').value || 10;
+      const sheet = document.getElementById('printSheet');
+      sheet.innerHTML = `<div class="print-page"><div style="text-align:center;padding:36px;font-family:sans-serif;border:6px solid #f97316;border-radius:28px;max-width:430px;margin:0 auto;">
+        <div style="font-size:12px;font-weight:800;color:#ea580c;letter-spacing:2px;text-transform:uppercase;">No WhatsApp • Direct Print</div>
+        <h1 style="font-size:26px;font-weight:900;margin:6px 0 12px;">${shopName}</h1>
+        <div style="background:#0f172a;color:#fff;padding:6px 18px;border-radius:99px;display:inline-block;font-size:13px;font-weight:800;margin-bottom:18px;">SCAN TO PRINT (CASH ONLY)</div>
+        <div>${document.getElementById('qrBox').innerHTML}</div>
+        <p style="margin-top:16px;font-weight:800;font-size:14px;">1. Scan QR &nbsp;•&nbsp; 2. Upload &amp; Edit &nbsp;•&nbsp; 3. Pay Cash &amp; Print</p>
+        <p style="font-size:12px;color:#475569;margin-top:8px;">B&amp;W: ₹${bw}/pg &nbsp;|&nbsp; Color: ₹${col}/pg &nbsp;|&nbsp; 100% Privacy Auto-Delete</p>
+      </div></div>`;
+      setTimeout(() => window.print(), 200);
+    };
+  </script>
+</body>
+</html>
